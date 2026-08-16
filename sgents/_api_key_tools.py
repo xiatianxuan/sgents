@@ -206,11 +206,12 @@ class APIKeyManager:
                 manager = APIKeyManager(service_name="myapp")
 
         注意：
-            构造函数会自动调用 _check_backend() 验证后端可用性。
-            如果验证失败，实例将不会创建成功。
+            构造函数不会立即检查后端；真正读写凭据时才会调用
+            _check_backend() 验证后端可用性。
         """
         self.service_name: str = service_name
-        self._check_backend()
+        # 后端可用性改为惰性检查：只有在真正读写凭据时才验证。
+        # 这样在没有配置系统密钥环的环境中，导入本模块不会直接崩溃。
 
     def _check_backend(self) -> None:
         """
@@ -238,8 +239,8 @@ class APIKeyManager:
                 - Arch: sudo pacman -S gnome-keyring
 
         示例：
-            >>> manager = APIKeyManager()  # 自动调用此方法
-            >>> manager._check_backend()   # 手动检查
+            >>> manager = APIKeyManager()
+            >>> manager._check_backend()   # 可手动检查后端
         """
         backend: Any = keyring.get_keyring()
         if backend.priority == 0:
@@ -250,7 +251,7 @@ class APIKeyManager:
                 "Linux: 安装 gnome-keyring 或 kwallet"
             )
 
-    def set_api_key(self, api_key: str, username: str) -> bool:
+    def set_api_key(self, api_key: str, username: str = "default") -> bool:
         """
         存储 API Key 到系统凭据管理器。
 
@@ -302,6 +303,8 @@ class APIKeyManager:
         if not api_key or not api_key.strip():
             raise APIKeyError("API Key 不能为空")
 
+        self._check_backend()
+
         try:
             keyring.set_password(
                 service_name=self.service_name,
@@ -314,7 +317,7 @@ class APIKeyManager:
         except Exception as e:
             raise APIKeyError(f"存储失败：{e}")
 
-    def get_api_key(self, username: str) -> str | None:
+    def get_api_key(self, username: str = "default") -> str | None:
         """
         从系统凭据管理器获取 API Key。
 
@@ -363,6 +366,8 @@ class APIKeyManager:
             - 使用完成后应及时从内存中清除
             - 建议使用掩码显示（如显示前 10 位）
         """
+        self._check_backend()
+
         try:
             api_key: str | None = keyring.get_password(
                 service_name=self.service_name, username=username
@@ -373,7 +378,7 @@ class APIKeyManager:
         except Exception:
             return None
 
-    def delete_api_key(self, username: str) -> bool:
+    def delete_api_key(self, username: str = "default") -> bool:
         """
         从系统凭据管理器删除 API Key。
 
@@ -410,6 +415,8 @@ class APIKeyManager:
             - 不会留下任何痕迹或备份
             - 适合在用户注销或重置配置时使用
         """
+        self._check_backend()
+
         try:
             keyring.delete_password(service_name=self.service_name, username=username)
             return True
@@ -418,7 +425,7 @@ class APIKeyManager:
         except Exception:
             return False
 
-    def has_api_key(self, username: str) -> bool:
+    def has_api_key(self, username: str = "default") -> bool:
         """
         检查指定用户是否存在 API Key。
 

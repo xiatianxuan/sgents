@@ -1,7 +1,7 @@
 [project]
 name = "sgents"
 version = "0.1.0"
-description = "Add your description here"
+description = "AutoGen Agent 控制台：安全工作区 + 多 Agent 任务执行"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,6 +12,9 @@ dependencies = [
     "questionary>=2.1.1",
     "rich>=14.3.3",
 ]
+
+[project.scripts]
+sgents = "sgents.ui._main_interface:main"
 
 [tool.pydocstyle]
 # 忽略中文文档字符串的句号检查

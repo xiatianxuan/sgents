@@ -110,6 +110,10 @@ DEFAULT_CONFIG: Final[dict[str, Any]] = {
     "max_output_length": 10000,
     "max_file_size": 1024 * 100,
     "default_encoding": "utf-8",
+    "model": "gpt-4o-mini",
+    "base_url": "",
+    "api_key_username": "default",
+    "max_turns": 20,
 }
 """
 默认配置字典。
@@ -267,7 +271,9 @@ class ConfigManager:
 
         try:
             with open(self.config_path, mode="r", encoding="utf-8") as f:
-                self.config = json.load(f)
+                loaded: dict[str, Any] = json.load(f)
+            # 与默认值合并，保证老配置文件升级后仍包含新增的配置键。
+            self.config = {**DEFAULT_CONFIG, **loaded}
         except json.JSONDecodeError:
             self.config = DEFAULT_CONFIG.copy()
             self.save()
