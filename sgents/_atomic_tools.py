@@ -25,7 +25,7 @@ _atomic_tools 工具模块。
     - 路径遍历保护：所有文件操作限制在工作区内
     - 输出长度限制：防止大输出导致内存溢出
     - 包名验证：防止命令注入攻击
-    - 沙箱隔离：可选的 Sandboxie 沙箱执行环境
+    - 沙箱隔离：系统命令仅在 Sandboxie 可用时执行
 
 示例：
     使用默认配置::
@@ -42,7 +42,8 @@ _atomic_tools 工具模块。
 
         config = Config(
             workspace=Path("./my_workspace"),
-            sandbox_enabled=False,
+            sandbox_enabled=True,
+            sandbox_path="C:/Program Files/Sandboxie-Plus",
             command_timeout=120
         )
         tools = AtomicTools(config)
@@ -131,7 +132,7 @@ class AtomicTools:
         - 路径遍历保护：所有文件操作限制在工作区内
         - 输出长度限制：防止大输出导致内存溢出
         - 包名验证：防止命令注入攻击
-        - 沙箱隔离：可选的 Sandboxie 沙箱执行环境
+        - 沙箱隔离：系统命令仅在 Sandboxie 可用时执行
 
     属性：
         config: 工具配置对象。
@@ -170,6 +171,11 @@ class AtomicTools:
         """
         self.config: Config = config
         self._start_path: Path = Path(self.config.sandbox_path) / "Start.exe"
+
+    @property
+    def command_execution_available(self) -> bool:
+        """仅在启用且找到 Sandboxie 时允许执行任意系统命令。"""
+        return self.config.sandbox_enabled and self._start_path.is_file()
 
     def _validate_package_name(self, package_name: str) -> bool:
         """
@@ -465,9 +471,10 @@ class AtomicTools:
 
     async def execute_command(self, command: str) -> str:
         """
-        执行系统命令（可选通过 Sandboxie 沙箱）。
+        通过 Sandboxie 沙箱执行系统命令。
 
-        如果配置启用了沙箱且 Start.exe 存在，命令会在沙箱中执行。
+        只有配置启用了沙箱且 Start.exe 存在时才执行；否则失败关闭，
+        不会静默回退到宿主机。命令的初始工作目录固定为配置的工作区。
         输出长度有限制（防止内存溢出），超时时间为配置的超时值。
 
         Args:
@@ -492,15 +499,17 @@ class AtomicTools:
                 result = await tools.execute_command("uv pip install requests")
 
         注意：
-            - 如果启用沙箱，命令会在 Sandboxie 中执行
+            - 命令始终在 Sandboxie 中执行
+            - Sandboxie 不可用时不会在宿主机上执行
             - 输出长度有限制（防止内存溢出）
             - 超时时间为配置的超时值（默认 60 秒）
         """
-        run_command: str = ""
-        if self.config.sandbox_enabled and os.path.exists(self._start_path):
-            run_command = f'"{self._start_path}" {command}'
-        else:
-            run_command = command
+        if not self.config.sandbox_enabled:
+            return "错误：沙箱已关闭，为保护宿主机，拒绝执行系统命令。"
+        if not self._start_path.is_file():
+            return f"错误：未找到 Sandboxie 启动程序：{self._start_path}"
+
+        run_command = f'"{self._start_path}" {command}'
 
         try:
             env: dict[str, str] = os.environ.copy()
@@ -515,6 +524,7 @@ class AtomicTools:
                 errors="replace",
                 timeout=self.config.command_timeout,
                 env=env,
+                cwd=self.config.workspace,
             )
 
             output: str = f"返回码：{result.returncode}\n"

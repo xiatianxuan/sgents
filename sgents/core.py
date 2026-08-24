@@ -16,7 +16,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Final, Sequence
 
 from ._api_key_tools import APIKeyError, APIKeyManager
 from ._atomic_tools import AtomicTools
@@ -35,6 +35,16 @@ __all__ = [
 
 class AgentRunError(RuntimeError):
     """Agent 执行失败时抛出的异常。"""
+
+
+DEFAULT_COMPATIBLE_MODEL_INFO: Final[dict[str, Any]] = {
+    "vision": False,
+    "function_calling": True,
+    "json_output": True,
+    "family": "unknown",
+    "structured_output": False,
+}
+"""OpenAI 兼容服务未显式配置模型能力时使用的保守默认值。"""
 
 
 @dataclass
@@ -67,6 +77,15 @@ def _extract_text(messages: Sequence[Any]) -> str:
             if text:
                 return text
     return ""
+
+
+def _is_review_approval(message: Any) -> bool:
+    """判断消息是否为 Reviewer 发出的精确审批标记。"""
+    return (
+        getattr(message, "source", None) == "Reviewer"
+        and isinstance(getattr(message, "content", None), str)
+        and message.content.strip() == "APPROVE"
+    )
 
 
 class AgentRunner:
@@ -121,6 +140,13 @@ class AgentRunner:
         kwargs: dict[str, Any] = {"model": model, "api_key": self._get_api_key()}
         if base_url:
             kwargs["base_url"] = base_url
+            configured_model_info = self.config.get("model_info")
+            if configured_model_info is None:
+                kwargs["model_info"] = DEFAULT_COMPATIBLE_MODEL_INFO.copy()
+            elif isinstance(configured_model_info, dict):
+                kwargs["model_info"] = configured_model_info.copy()
+            else:
+                raise AgentRunError("model_info 必须是 JSON 对象或 null。")
         return OpenAIChatCompletionClient(**kwargs)
 
     def _wrap_tool(self, func: Any, name: str, description: str) -> Any:
@@ -140,9 +166,14 @@ class AgentRunner:
             ("append_to_file", tools.append_to_file, "向工作区内文件追加内容。"),
             ("read_file", tools.read_file, "读取工作区内文件的内容。"),
             ("list_files", tools.list_files, "列出工作区目录中的文件和子目录。"),
-            ("execute_command", tools.execute_command, "执行系统命令，可选 Sandboxie 沙箱。"),
-            ("install_package", tools.install_package, "使用 uv 安装 Python 第三方库。"),
         ]
+        if tools.command_execution_available:
+            candidates.extend(
+                [
+                    ("execute_command", tools.execute_command, "在 Sandboxie 中执行系统命令。"),
+                    ("install_package", tools.install_package, "在 Sandboxie 中使用 uv 安装 Python 第三方库。"),
+                ]
+            )
         return [self._wrap_tool(func, name, description) for name, func, description in candidates]
 
     @staticmethod
@@ -170,49 +201,76 @@ class AgentRunner:
     ) -> TaskRunResult:
         """执行一次任务，返回最终结果。"""
         from autogen_agentchat.agents import AssistantAgent
-        from autogen_agentchat.conditions import MaxMessageTermination
+        from autogen_agentchat.conditions import FunctionalTermination, MaxMessageTermination
         from autogen_agentchat.teams import RoundRobinGroupChat
 
-        model_client = self._build_model_client()
         tools = self._make_tools()
+        if task_type == "系统命令" and not self.atomic_tools.command_execution_available:
+            raise AgentRunError(
+                "安全命令执行不可用：请启用 Sandboxie，并确认 sandbox_path 下存在 Start.exe。"
+            )
 
-        if task_type == "多 Agent 协作":
-            coder = AssistantAgent(
-                name="Coder",
-                model_client=model_client,
-                tools=tools,
-                system_message="你是 Coder，负责制定方案并使用工具完成任务。完成后输出最终结果。",
-            )
-            reviewer = AssistantAgent(
-                name="Reviewer",
-                model_client=model_client,
-                system_message=(
-                    "你是 Reviewer，负责审查 Coder 的工作是否满足任务要求。"
-                    "如果没有问题，请回复 APPROVE；否则给出明确的修改意见。"
-                ),
-            )
-            team = RoundRobinGroupChat(
-                participants=[coder, reviewer],
-                termination_condition=MaxMessageTermination(max_messages=self.max_turns),
-            )
-            result = await team.run(task=task)
-        else:
-            agent = AssistantAgent(
-                name="sgents-agent",
-                model_client=model_client,
-                tools=tools,
-                system_message=system_message or self._system_message(task_type),
-            )
-            result = await agent.run(task=task)
+        model_client = self._build_model_client()
+        is_multi_agent = task_type == "多 Agent 协作"
 
-        messages = list(getattr(result, "messages", []) or [])
-        output = _extract_text(messages) or "任务已执行，但没有返回可展示的文本结果。"
-        return TaskRunResult(
-            output=output,
-            messages=messages,
-            stop_reason=getattr(result, "stop_reason", None),
-            success=True,
-        )
+        try:
+            if is_multi_agent:
+                coder = AssistantAgent(
+                    name="Coder",
+                    model_client=model_client,
+                    tools=tools,
+                    system_message="你是 Coder，负责制定方案并使用工具完成任务。完成后输出最终结果。",
+                )
+                reviewer = AssistantAgent(
+                    name="Reviewer",
+                    model_client=model_client,
+                    system_message=(
+                        "你是 Reviewer，负责审查 Coder 的工作是否满足任务要求。"
+                        "如果没有问题，只回复 APPROVE；否则给出明确的修改意见。"
+                    ),
+                )
+                approval = FunctionalTermination(
+                    lambda messages: any(_is_review_approval(message) for message in messages)
+                )
+                team = RoundRobinGroupChat(
+                    participants=[coder, reviewer],
+                    termination_condition=(
+                        approval | MaxMessageTermination(max_messages=self.max_turns)
+                    ),
+                )
+                result = await team.run(task=task)
+            else:
+                agent = AssistantAgent(
+                    name="sgents-agent",
+                    model_client=model_client,
+                    tools=tools,
+                    system_message=system_message or self._system_message(task_type),
+                )
+                result = await agent.run(task=task)
+
+            messages = list(getattr(result, "messages", []) or [])
+            approved = not is_multi_agent or any(
+                _is_review_approval(message) for message in messages
+            )
+            output_messages = messages
+            if is_multi_agent and approved:
+                output_messages = [
+                    message
+                    for message in messages
+                    if getattr(message, "source", None) == "Coder"
+                ]
+            output = (
+                _extract_text(output_messages)
+                or "任务已执行，但没有返回可展示的文本结果。"
+            )
+            return TaskRunResult(
+                output=output,
+                messages=messages,
+                stop_reason=getattr(result, "stop_reason", None),
+                success=approved,
+            )
+        finally:
+            await model_client.close()
 
 
 class TaskHistory:

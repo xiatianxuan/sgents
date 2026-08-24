@@ -175,13 +175,17 @@ def run_new_task():
     try:
         with console.status("[cyan]Agent 正在执行...[/cyan]", spinner="dots"):
             result = asyncio.run(runner.run(task_desc, task_type))
-        console.print(Panel(result.output, title="执行结果", border_style=SUCCESS))
+        result_style = SUCCESS if result.success else WARNING
+        result_title = "执行结果" if result.success else "任务未通过审查"
+        console.print(
+            Panel(result.output, title=result_title, border_style=result_style)
+        )
         history.add(
             TaskRecord(
                 task_type=task_type,
                 description=task_desc,
                 output=result.output,
-                success=True,
+                success=result.success,
             )
         )
     except APIKeyError as exc:
@@ -332,7 +336,10 @@ def config_settings():
 
         elif choice == "切换沙箱":
             current = bool(config_manager.get("sandbox_enabled", True))
-            value = questionary.confirm("启用 Sandboxie 沙箱？", default=current).ask()
+            value = questionary.confirm(
+                "启用 Sandboxie 沙箱？关闭后 Agent 将不能执行系统命令。",
+                default=current,
+            ).ask()
             if value is not None:
                 config_manager.set("sandbox_enabled", value)
                 console.print(f"\n[{SUCCESS}] 沙箱设置已更新。[/{SUCCESS}]\n")

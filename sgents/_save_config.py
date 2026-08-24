@@ -112,6 +112,7 @@ DEFAULT_CONFIG: Final[dict[str, Any]] = {
     "default_encoding": "utf-8",
     "model": "gpt-4o-mini",
     "base_url": "",
+    "model_info": None,
     "api_key_username": "default",
     "max_turns": 20,
 }

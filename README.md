@@ -9,7 +9,7 @@ sgents 是一个基于 [Microsoft AutoGen](https://microsoft.github.io/autogen/)
 - 交互式 CLI 菜单（上下键选择、彩色面板与状态栏）
 - 通过系统凭据管理器安全保存 API Key（Windows 凭据管理器 / macOS 钥匙串 / Linux keyring）
 - 工作区限制的文件读写、目录浏览、命令执行与包安装工具
-- 可选 Sandboxie 沙箱隔离命令执行
+- Sandboxie 沙箱隔离命令执行（不可用时拒绝执行，不回退到宿主机）
 - 单 Agent 与「多 Agent 协作」两种执行模式
 - 本地任务历史（保存在工作区的 `.sgents/history.json`）
 - JSON 配置文件，启动时自动创建，配置项可热改
@@ -40,7 +40,8 @@ sgents
 1. 在「设置 API Key」中粘贴你的 OpenAI 兼容 API Key；
 2. 如需自定义模型或服务地址，修改「修改模型」和「修改 Base URL」；
 3. 如需调整工作区位置，修改「修改工作区」；
-4. 如果本机没有 Sandboxie，建议在「切换沙箱」中关闭沙箱，否则命令执行会自动退回本机执行。
+4. 系统命令仅在 Sandboxie 已启用且 `sandbox_path` 下存在 `Start.exe` 时可用；
+   缺少沙箱时程序会拒绝执行命令，不会回退到宿主机。
 
 默认配置如下：
 
@@ -55,12 +56,17 @@ sgents
   "default_encoding": "utf-8",
   "model": "gpt-4o-mini",
   "base_url": "",
+  "model_info": null,
   "api_key_username": "default",
   "max_turns": 20
 }
 ```
 
 配置文件位于运行目录下的 `config.json`。
+
+使用非 OpenAI 模型名及兼容 Base URL 时，程序默认采用保守的文本与工具调用能力配置。
+如服务能力不同，可在 `config.json` 中设置 `model_info`，字段包括 `vision`、
+`function_calling`、`json_output`、`family` 和 `structured_output`。
 
 ## 任务类型
 
@@ -89,7 +95,7 @@ sgents/
 - API Key 存入操作系统凭据管理器，不写入项目文件；
 - Agent 的文件操作被限制在工作区内，`_get_safe_path` 会拒绝路径穿越；
 - 包安装工具会校验包名，防止命令注入；
-- 命令执行支持 Sandboxie 沙箱隔离。
+- 命令执行必须通过 Sandboxie，并以工作区作为初始目录；沙箱不可用时相关工具不会暴露给 Agent。
 
 ## License
 
