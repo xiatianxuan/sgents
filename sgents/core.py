@@ -15,6 +15,7 @@ import asyncio
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, Sequence
 
@@ -25,6 +26,7 @@ from ._save_config import ConfigManager, config_manager
 __all__ = [
     "AgentRunner",
     "AgentRunError",
+    "TaskType",
     "TaskRecord",
     "TaskHistory",
     "TaskRunResult",
@@ -35,6 +37,16 @@ __all__ = [
 
 class AgentRunError(RuntimeError):
     """Agent 执行失败时抛出的异常。"""
+
+
+class TaskType(StrEnum):
+    """任务类型。"""
+
+    WEB_SCRAPING = "网页爬取"
+    DATA_PROCESSING = "数据处理"
+    FILE_OPERATIONS = "文件操作"
+    SYSTEM_COMMAND = "系统命令"
+    MULTI_AGENT = "多 Agent 协作"
 
 
 DEFAULT_COMPATIBLE_MODEL_INFO: Final[dict[str, Any]] = {
@@ -86,6 +98,11 @@ def _is_review_approval(message: Any) -> bool:
         and isinstance(getattr(message, "content", None), str)
         and message.content.strip() == "APPROVE"
     )
+
+
+def _has_review_approval(messages: Sequence[Any]) -> bool:
+    """判断消息列表中是否包含 Reviewer 的审批标记。"""
+    return any(_is_review_approval(message) for message in messages)
 
 
 class AgentRunner:
@@ -177,18 +194,18 @@ class AgentRunner:
         return [self._wrap_tool(func, name, description) for name, func, description in candidates]
 
     @staticmethod
-    def _system_message(task_type: str) -> str:
+    def _system_message(task_type: str | TaskType) -> str:
         base = (
             "你是 sgents 控制台中的执行助手。请直接完成任务，必要时使用提供的工具。"
             "所有文件操作都被限制在工作区内，不要尝试访问工作区以外的路径。"
             "完成任务后，用简洁的中文总结你做了什么、结果如何。"
         )
         role_hints = {
-            "网页爬取": "你擅长抓取网页、解析 HTML 与整理信息。优先尝试 requests/httpx，必要时安装依赖。",
-            "数据处理": "你擅长用 Python 处理数据、清洗、统计与生成报告。",
-            "文件操作": "你擅长在工作区内读写文件、整理目录结构。",
-            "系统命令": "你擅长通过命令完成系统级任务，执行前确认命令安全。",
-            "多 Agent 协作": "你会与其他 Agent 协作，先给出方案再执行并审查。",
+            TaskType.WEB_SCRAPING: "你擅长抓取网页、解析 HTML 与整理信息。优先尝试 requests/httpx，必要时安装依赖。",
+            TaskType.DATA_PROCESSING: "你擅长用 Python 处理数据、清洗、统计与生成报告。",
+            TaskType.FILE_OPERATIONS: "你擅长在工作区内读写文件、整理目录结构。",
+            TaskType.SYSTEM_COMMAND: "你擅长通过命令完成系统级任务，执行前确认命令安全。",
+            TaskType.MULTI_AGENT: "你会与其他 Agent 协作，先给出方案再执行并审查。",
         }
         hint = role_hints.get(task_type, "")
         return (base + "\n" + hint).strip()
@@ -196,7 +213,7 @@ class AgentRunner:
     async def run(
         self,
         task: str,
-        task_type: str = "文件操作",
+        task_type: str | TaskType = TaskType.FILE_OPERATIONS,
         system_message: str | None = None,
     ) -> TaskRunResult:
         """执行一次任务，返回最终结果。"""
@@ -205,13 +222,13 @@ class AgentRunner:
         from autogen_agentchat.teams import RoundRobinGroupChat
 
         tools = self._make_tools()
-        if task_type == "系统命令" and not self.atomic_tools.command_execution_available:
+        if task_type == TaskType.SYSTEM_COMMAND and not self.atomic_tools.command_execution_available:
             raise AgentRunError(
                 "安全命令执行不可用：请启用 Sandboxie，并确认 sandbox_path 下存在 Start.exe。"
             )
 
         model_client = self._build_model_client()
-        is_multi_agent = task_type == "多 Agent 协作"
+        is_multi_agent = task_type == TaskType.MULTI_AGENT
 
         try:
             if is_multi_agent:
@@ -229,9 +246,7 @@ class AgentRunner:
                         "如果没有问题，只回复 APPROVE；否则给出明确的修改意见。"
                     ),
                 )
-                approval = FunctionalTermination(
-                    lambda messages: any(_is_review_approval(message) for message in messages)
-                )
+                approval = FunctionalTermination(_has_review_approval)
                 team = RoundRobinGroupChat(
                     participants=[coder, reviewer],
                     termination_condition=(
@@ -249,9 +264,7 @@ class AgentRunner:
                 result = await agent.run(task=task)
 
             messages = list(getattr(result, "messages", []) or [])
-            approved = not is_multi_agent or any(
-                _is_review_approval(message) for message in messages
-            )
+            approved = not is_multi_agent or _has_review_approval(messages)
             output_messages = messages
             if is_multi_agent and approved:
                 output_messages = [
@@ -332,7 +345,7 @@ def configure_api_key(api_key: str, username: str = "default") -> bool:
 
 def run_task(
     task: str,
-    task_type: str = "文件操作",
+    task_type: str | TaskType = TaskType.FILE_OPERATIONS,
     system_message: str | None = None,
 ) -> TaskRunResult:
     """同步便捷函数：内部使用 asyncio.run 执行任务。"""

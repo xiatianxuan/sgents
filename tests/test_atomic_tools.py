@@ -12,7 +12,10 @@ from sgents._atomic_tools import AtomicTools, Config
 
 
 class CommandExecutionTests(unittest.IsolatedAsyncioTestCase):
+    """命令执行的沙箱安全边界测试。"""
+
     async def test_missing_sandbox_fails_closed(self) -> None:
+        """Start.exe 缺失时拒绝执行且不调用子进程。"""
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             tools = AtomicTools(
@@ -31,6 +34,7 @@ class CommandExecutionTests(unittest.IsolatedAsyncioTestCase):
             run.assert_not_called()
 
     async def test_disabled_sandbox_fails_closed(self) -> None:
+        """沙箱被禁用时拒绝执行且不调用子进程。"""
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             tools = AtomicTools(
@@ -48,6 +52,7 @@ class CommandExecutionTests(unittest.IsolatedAsyncioTestCase):
             run.assert_not_called()
 
     async def test_sandboxed_command_starts_in_workspace(self) -> None:
+        """沙箱可用时命令以工作区为初始目录执行。"""
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             sandbox_dir = root / "sandbox"

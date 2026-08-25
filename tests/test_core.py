@@ -13,6 +13,8 @@ from sgents.core import AgentRunError, AgentRunner, DEFAULT_COMPATIBLE_MODEL_INF
 
 
 class FakeConfig:
+    """测试用的最小配置替身。"""
+
     def __init__(self, **values: Any) -> None:
         self.values = values
 
@@ -21,12 +23,17 @@ class FakeConfig:
 
 
 class FakeAPIKeys:
+    """测试用的 API Key 管理器替身。"""
+
     def get_api_key(self, username: str = "default") -> str:
         return "test-key"
 
 
 class ModelClientConfigurationTests(unittest.TestCase):
+    """模型客户端配置行为的测试。"""
+
     def test_custom_base_url_gets_default_model_info(self) -> None:
+        """自定义 base_url 且未配置 model_info 时使用保守默认能力。"""
         runner = AgentRunner(
             config=FakeConfig(
                 model="custom-model",
@@ -46,6 +53,7 @@ class ModelClientConfigurationTests(unittest.TestCase):
         self.assertIsNot(kwargs["model_info"], DEFAULT_COMPATIBLE_MODEL_INFO)
 
     def test_explicit_model_info_is_preserved(self) -> None:
+        """显式配置的 model_info 原样传给模型客户端。"""
         model_info = {
             "vision": True,
             "function_calling": True,
@@ -70,6 +78,7 @@ class ModelClientConfigurationTests(unittest.TestCase):
         self.assertEqual(client_type.call_args.kwargs["model_info"], model_info)
 
     def test_invalid_model_info_is_rejected(self) -> None:
+        """model_info 类型非法时抛出 AgentRunError。"""
         runner = AgentRunner(
             config=FakeConfig(
                 model="custom-model",
@@ -84,7 +93,10 @@ class ModelClientConfigurationTests(unittest.TestCase):
 
 
 class AgentLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    """Agent 执行生命周期与安全门控的测试。"""
+
     async def test_command_task_is_blocked_without_sandbox(self) -> None:
+        """沙箱不可用时系统命令任务被直接拦截。"""
         runner = AgentRunner(config=FakeConfig(), api_keys=FakeAPIKeys())
         runner._atomic_tools = SimpleNamespace(command_execution_available=False)
 
@@ -98,6 +110,7 @@ class AgentLifecycleTests(unittest.IsolatedAsyncioTestCase):
         build_client.assert_not_called()
 
     async def test_approval_stops_team_and_returns_coder_output(self) -> None:
+        """Reviewer 审批后团队终止并返回 Coder 输出。"""
         runner = AgentRunner(config=FakeConfig(max_turns=20), api_keys=FakeAPIKeys())
         model_client = SimpleNamespace(close=AsyncMock())
         messages = [
@@ -126,6 +139,7 @@ class AgentLifecycleTests(unittest.IsolatedAsyncioTestCase):
         model_client.close.assert_awaited_once()
 
     async def test_unapproved_team_result_is_not_successful(self) -> None:
+        """未获审批的团队结果不标记为成功。"""
         runner = AgentRunner(config=FakeConfig(max_turns=2), api_keys=FakeAPIKeys())
         model_client = SimpleNamespace(close=AsyncMock())
         team_result = SimpleNamespace(
@@ -150,6 +164,7 @@ class AgentLifecycleTests(unittest.IsolatedAsyncioTestCase):
         model_client.close.assert_awaited_once()
 
     async def test_model_client_closes_when_agent_fails(self) -> None:
+        """Agent 执行异常时模型客户端被正确关闭。"""
         runner = AgentRunner(config=FakeConfig(), api_keys=FakeAPIKeys())
         model_client = SimpleNamespace(close=AsyncMock())
         agent = Mock()

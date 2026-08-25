@@ -19,7 +19,7 @@ from rich.table import Table
 from .._api_key_tools import APIKeyError, APIKeyManager
 from .._atomic_tools import AtomicTools
 from .._save_config import config_manager
-from ..core import AgentRunner, TaskHistory, TaskRecord
+from ..core import AgentRunner, TaskHistory, TaskRecord, TaskType
 
 console = Console()
 
@@ -134,11 +134,11 @@ def task_type_menu():
     return questionary.select(
         "选择任务类型:",
         choices=[
-            "网页爬取",
-            "数据处理",
-            "文件操作",
-            "系统命令",
-            "多 Agent 协作",
+            TaskType.WEB_SCRAPING,
+            TaskType.DATA_PROCESSING,
+            TaskType.FILE_OPERATIONS,
+            TaskType.SYSTEM_COMMAND,
+            TaskType.MULTI_AGENT,
             "返回",
         ],
         style=menu_style,

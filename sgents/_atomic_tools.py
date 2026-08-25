@@ -504,9 +504,9 @@ class AtomicTools:
             - 输出长度有限制（防止内存溢出）
             - 超时时间为配置的超时值（默认 60 秒）
         """
-        if not self.config.sandbox_enabled:
-            return "错误：沙箱已关闭，为保护宿主机，拒绝执行系统命令。"
-        if not self._start_path.is_file():
+        if not self.command_execution_available:
+            if not self.config.sandbox_enabled:
+                return "错误：沙箱已关闭，为保护宿主机，拒绝执行系统命令。"
             return f"错误：未找到 Sandboxie 启动程序：{self._start_path}"
 
         run_command = f'"{self._start_path}" {command}'
